@@ -1,0 +1,59 @@
+name: Sync content to LCM Pak
+
+# Started by hand only: Actions > Sync content to LCM Pak > Run workflow.
+# Run "test" first: it lists every change and changes nothing. Then run "apply".
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = list the changes, change nothing · apply = make the changes in LCM Pak"
+        type: choice
+        options: [test, apply]
+        default: test
+      parts:
+        description: "What to sync: all, or some of files, definitions, products, collections, pages, blogs, menus, redirects (with commas)"
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-content
+  cancel-in-progress: false
+
+jobs:
+  content:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      MAIN_SHOPIFY_STORE: ${{ secrets.MAIN_SHOPIFY_STORE }}
+      MAIN_SHOPIFY_CLIENT_ID: ${{ secrets.MAIN_SHOPIFY_CLIENT_ID }}
+      MAIN_SHOPIFY_CLIENT_SECRET: ${{ secrets.MAIN_SHOPIFY_CLIENT_SECRET }}
+      PAK_SHOPIFY_STORE: ${{ secrets.PAK_SHOPIFY_STORE }}
+      PAK_SHOPIFY_CLIENT_ID: ${{ secrets.PAK_SHOPIFY_CLIENT_ID }}
+      PAK_SHOPIFY_CLIENT_SECRET: ${{ secrets.PAK_SHOPIFY_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Tests (no store access needed)
+        run: python -m unittest discover -s tests -t . -v
+      - name: Sync
+        env:
+          PARTS: ${{ github.event.inputs.parts }}
+        run: |
+          ARGS="--only ${PARTS:-all}"
+          if [ "${{ github.event.inputs.mode }}" = "apply" ]; then ARGS="$ARGS --apply"; fi
+          python sync_content.py $ARGS 2>&1 | tee output-run.log
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report
+          retention-days: 30
+          path: |
+            output/content_report.csv
+            output-run.log

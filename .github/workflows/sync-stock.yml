@@ -1,0 +1,58 @@
+name: Sync stock (both stores)
+
+# Two-way stock between the International store and LCM Pak, matched by SKU.
+# - Every 10 minutes it runs on its own, but only once the repository variable STOCK_SYNC is "on"
+#   (Settings > Secrets and variables > Actions > Variables). Set it to "off" to pause.
+# - Run it by hand any time: Actions > Sync stock (both stores) > Run workflow (test first).
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = list the stock it would set, change nothing · apply = set the stock in both stores"
+        type: choice
+        options: [test, apply]
+        default: test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-stock
+  cancel-in-progress: false
+
+jobs:
+  stock:
+    if: github.event_name == 'workflow_dispatch' || vars.STOCK_SYNC == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      MAIN_SHOPIFY_STORE: ${{ secrets.MAIN_SHOPIFY_STORE }}
+      MAIN_SHOPIFY_CLIENT_ID: ${{ secrets.MAIN_SHOPIFY_CLIENT_ID }}
+      MAIN_SHOPIFY_CLIENT_SECRET: ${{ secrets.MAIN_SHOPIFY_CLIENT_SECRET }}
+      PAK_SHOPIFY_STORE: ${{ secrets.PAK_SHOPIFY_STORE }}
+      PAK_SHOPIFY_CLIENT_ID: ${{ secrets.PAK_SHOPIFY_CLIENT_ID }}
+      PAK_SHOPIFY_CLIENT_SECRET: ${{ secrets.PAK_SHOPIFY_CLIENT_SECRET }}
+      MAIN_LOCATION: ${{ vars.MAIN_LOCATION }}
+      PAK_LOCATION: ${{ vars.PAK_LOCATION }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Sync stock
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "apply" ]; then
+            python sync_stock.py --apply
+          else
+            python sync_stock.py
+          fi
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-report
+          retention-days: 3
+          path: output/stock_report.csv
