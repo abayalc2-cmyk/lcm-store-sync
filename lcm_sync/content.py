@@ -153,6 +153,8 @@ class ContentSync:
             return value
         if kind.startswith("list."):
             ids = json.loads(value)
+            if REFS[base] == "file":  # an image deleted from the main store's Files but still listed: left out
+                ids = [v for v in ids if v in self.files(self.main)]
             mapped = [self.same(REFS[base], v) or (f"(to copy) {v}" if REFS[base] == "file" and self.would_copy(v) else None) for v in ids]
             return json.dumps(mapped) if mapped and all(mapped) else None
         found = self.same(REFS[base], value)
@@ -496,7 +498,7 @@ class ContentSync:
                             "price": price, "inventoryPolicy": v.get("inventoryPolicy") or "DENY", "inventoryItem": item,
                             **({"barcode": v["barcode"]} if v.get("barcode") else {})})
             if self.apply:
-                made = check(self.pak.gql("mutation($p: ID!, $v: [ProductVariantsBulkCreateInput!]!, $s: ProductVariantsBulkCreateStrategy) { productVariantsBulkCreate(productId: $p, variants: $v, strategy: $s) { productVariants { id selectedOptions { name value } } userErrors { field message } } }",
+                made = check(self.pak.gql("mutation($p: ID!, $v: [ProductVariantsBulkInput!]!, $s: ProductVariantsBulkCreateStrategy) { productVariantsBulkCreate(productId: $p, variants: $v, strategy: $s) { productVariants { id selectedOptions { name value } } userErrors { field message } } }",
                                           {"p": mine["id"], "v": new, "s": "REMOVE_STANDALONE_VARIANT" if standalone else "DEFAULT"})["productVariantsBulkCreate"], p["handle"])["productVariants"]
                 made_by = {key(v): v["id"] for v in made}
                 for v in missing:
