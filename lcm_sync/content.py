@@ -170,10 +170,22 @@ class ContentSync:
                 continue
             value = self.remap_value(m["type"], m["value"])
             if value is None:
-                missing.append(f"{m['namespace']}.{m['key']}")
+                missing.append(f"{m['namespace']}.{m['key']} ({self.why_missing(m)})")
             else:
                 out.append((m["namespace"], m["key"], m["type"], value))
         return out, missing
+
+    def why_missing(self, m):
+        """Which items of a field are not in LCM Pak, by name (or id when the main store has no such file)."""
+        base = m["type"].replace("list.", "")
+        ids = json.loads(m["value"]) if m["type"].startswith("list.") else [m["value"]]
+        out = []
+        for i in ids:
+            if self.same(REFS.get(base, ""), i) if base in REFS else True:
+                continue
+            name = self.files(self.main).get(i) if REFS.get(base) == "file" else self.handles(self.main, REFS.get(base, "product")).get(i)
+            out.append(f"{name} not in LCM Pak" if name else f"{i} not found in the main store")
+        return "; ".join(out[:5]) or "unknown"
 
     def set_fields(self, owner_id, wanted, have):
         """metafieldsSet for the fields whose value differs. Returns the changed field names."""
