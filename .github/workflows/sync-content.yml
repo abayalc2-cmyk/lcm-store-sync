@@ -14,6 +14,11 @@ on:
         description: "What to sync: all, or some of files, definitions, products, collections, pages, blogs, menus, redirects (with commas)"
         type: string
         default: all
+      replace_variants:
+        description: "Products whose variants differ between the stores (listed in the report): no = only report them · yes = make LCM Pak's the same (its old variants are deleted)"
+        type: choice
+        options: ["no", "yes"]
+        default: "no"
 
 permissions:
   contents: read
@@ -47,6 +52,7 @@ jobs:
         run: |
           ARGS="--only ${PARTS:-all}"
           if [ "${{ github.event.inputs.mode }}" = "apply" ]; then ARGS="$ARGS --apply"; fi
+          if [ "${{ github.event.inputs.replace_variants }}" = "yes" ]; then ARGS="$ARGS --replace-variants"; fi
           python sync_content.py $ARGS 2>&1 | tee output-run.log
       - name: Show the full report
         if: always()

@@ -104,6 +104,33 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(created[0]["price"], "25000.00")
         self.assertEqual(created[0]["optionValues"], [{"optionName": "Color", "name": "Black"}, {"optionName": "Size", "name": "56"}])
 
+    def test_numbered_import_copy_matches(self):
+        pak = pak_store(media=("P1", "P2", "P3"))
+        for v in pak.data["products"][0]["variants"]["nodes"]:
+            v["selectedOptions"][0]["value"] = v["selectedOptions"][0]["value"].replace("olive", "olive-1")
+        pak.data["products"][0]["options"][0]["optionValues"][1]["name"] = "olive-1"
+        run(main_store(), pak, apply=True)
+        self.assertEqual(pak.mutations("productVariantsBulkCreate"), [])
+        renamed = {u["name"] for call in pak.mutations("productOptionUpdate") for u in call["u"] or []}
+        self.assertEqual(renamed, {"Black", "Olive"})
+
+    def test_different_variants_only_reported_unless_replacing(self):
+        def stores():
+            pak = pak_store(media=("P1", "P2", "P3"), variants=[{"id": "pd", "sku": "", "options": {"Title": "Default Title"}, "price": "3000.00"}])
+            pak.data["products"][0]["variants"]["nodes"][0]["title"] = "Default Title"
+            return pak
+        pak = stores()
+        rows = run(main_store(), pak, apply=True)
+        self.assertEqual(pak.mutations("productVariantsBulkCreate"), [])
+        self.assertTrue(any(r[0] == "Variants differ" and r[2] == "Problem" for r in rows))
+        pak = stores()
+        tmp = tempfile.mkdtemp()
+        report = Report(os.path.join(tmp, "r.csv"), "t", log=lambda *a: None)
+        ContentSync(main_store(), pak, report, apply=True, log=lambda *a: None, wait=lambda s: None, replace_variants=True).run(("products",))
+        made = pak.mutations("productVariantsBulkCreate")[0]
+        self.assertEqual((len(made["v"]), made["s"], {v["price"] for v in made["v"]}), (4, "REMOVE_STANDALONE_VARIANT", {"3000.00"}))
+        self.assertEqual(pak.mutations("productVariantsBulkDelete"), [])  # the standalone one is removed by Shopify itself
+
     def test_extra_pak_variant_listed_not_deleted(self):
         pak = pak_store(media=("P1", "P2", "P3"))
         pak.data["products"][0]["variants"]["nodes"].append({**pak.data["products"][0]["variants"]["nodes"][0], "id": "pv9", "sku": "PK-ONLY", "title": "black / 60",
@@ -194,3 +221,13 @@ class HyphenTests(unittest.TestCase):
         self.assertFalse([r for r in rows if r[0] == "Variant"])
         skus = {x["id"]: x["inventoryItem"]["sku"] for call in pak.mutations("productVariantsBulkUpdate") for x in call["v"] if "inventoryItem" in x}
         self.assertEqual(skus, {"pv0": "LC-1-0", "pv1": "LC-1-1", "pv2": "LC-1-2", "pv3": "LC-1-3"})
+
+
+class ReplaceTests(unittest.TestCase):
+    def test_replace_adds_main_variants_then_deletes_old_ones(self):
+        pak = pak_store(media=("P1", "P2", "P3"), variants=[{"id": f"px{i}", "sku": "", "options": {"Color": f"Variant-{i}", "Size": "52"}, "price": "4000.00"} for i in (1, 2)])
+        report = Report(os.path.join(tempfile.mkdtemp(), "r.csv"), "t", log=lambda *a: None)
+        ContentSync(main_store(), pak, report, apply=True, log=lambda *a: None, wait=lambda s: None, replace_variants=True).run(("products",))
+        names = [n for n, _ in pak.calls if n in ("productVariantsBulkCreate", "productVariantsBulkDelete")]
+        self.assertEqual(names, ["productVariantsBulkCreate", "productVariantsBulkDelete"])
+        self.assertEqual(pak.mutations("productVariantsBulkDelete")[0]["ids"], ["px1", "px2"])

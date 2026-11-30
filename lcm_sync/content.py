@@ -48,6 +48,11 @@ def norm(text):
     return re.sub(r"[\s\-_]+", " ", str(text or "")).strip().casefold()
 
 
+def vnorm(text):
+    """Like norm, also ignoring a numbered copy that Shopify adds on import ("forest-green-1" = "Forest Green")."""
+    return norm(re.sub(r"-\d+$", "", str(text or "").strip()))
+
+
 def parsed(value):
     try:
         return json.loads(value)
@@ -60,8 +65,9 @@ def same_html(a, b):
 
 
 class ContentSync:
-    def __init__(self, main, pak, report, apply=False, log=print, wait=time.sleep):
+    def __init__(self, main, pak, report, apply=False, log=print, wait=time.sleep, replace_variants=False):
         self.main, self.pak, self.report, self.apply, self.log, self.wait = main, pak, report, apply, log, wait
+        self.replace_variants = replace_variants
         self._maps = {}
         self._sources = {}
         self.detached = set()  # LCM Pak files taken off a product in this run
@@ -439,7 +445,13 @@ class ContentSync:
         def key(v):
             return tuple(sorted((norm(o["name"]), norm(o["value"])) for o in v["selectedOptions"]))
 
+        def loose(v):
+            return tuple(sorted((norm(o["name"]), vnorm(o["value"])) for o in v["selectedOptions"]))
+
         by_options = {key(v): v for v in pak_variants}
+        by_loose = {}
+        for v in pak_variants:
+            by_loose.setdefault(loose(v), v)
         mapping, used = {}, set()
         for v in p["variants"]["nodes"]:
             match = None
@@ -447,6 +459,8 @@ class ContentSync:
                 match = by_sku[v["sku"]][0]
             if not match or match["id"] in used:
                 match = by_options.get(key(v))
+            if not match or match["id"] in used:
+                match = by_loose.get(loose(v))
             if match and match["id"] not in used:
                 mapping[v["id"]] = match["id"]
                 used.add(match["id"])
@@ -456,8 +470,18 @@ class ContentSync:
         if renames:
             notes.append("names (" + ", ".join(renames) + ")")
 
-        # 2. Variants missing in LCM Pak
+        # 2. Variants missing in LCM Pak. If LCM Pak also has variants the main store does not, the two stores have
+        # different variants (e.g. "Variant-1" against "Black Abaya with Pink Cutdana", or one "Default Title" against
+        # colours and sizes): adding would leave the old ones next to the new ones, so that product is only reported,
+        # unless "replace variants" is chosen (then the main store's variants are added and LCM Pak's old ones deleted).
         missing = [v for v in p["variants"]["nodes"] if v["id"] not in mapping]
+        extra = [v for v in pak_variants if v["id"] not in used]
+        standalone = len(pak_variants) == 1 and pak_variants[0]["title"] == "Default Title"
+        if missing and extra and not self.replace_variants:
+            self.note("Variants differ", p["handle"], "Problem",
+                      f"main store: {', '.join(v['title'] for v in p['variants']['nodes'])} | LCM Pak: {', '.join(v['title'] for v in pak_variants)}. "
+                      "Not changed. To make LCM Pak the same, run with replace variants = yes (LCM Pak's old variants of this product are deleted).")
+            return mapping, notes
         if missing:
             price = next((v["price"] for v in pak_variants if v.get("price") is not None), "0.00")
             new = []
@@ -472,17 +496,22 @@ class ContentSync:
                             "price": price, "inventoryPolicy": v.get("inventoryPolicy") or "DENY", "inventoryItem": item,
                             **({"barcode": v["barcode"]} if v.get("barcode") else {})})
             if self.apply:
-                made = check(self.pak.gql("mutation($p: ID!, $v: [ProductVariantsBulkCreateInput!]!) { productVariantsBulkCreate(productId: $p, variants: $v) { productVariants { id selectedOptions { name value } } userErrors { field message } } }",
-                                          {"p": mine["id"], "v": new})["productVariantsBulkCreate"], p["handle"])["productVariants"]
+                made = check(self.pak.gql("mutation($p: ID!, $v: [ProductVariantsBulkCreateInput!]!, $s: ProductVariantsBulkCreateStrategy) { productVariantsBulkCreate(productId: $p, variants: $v, strategy: $s) { productVariants { id selectedOptions { name value } } userErrors { field message } } }",
+                                          {"p": mine["id"], "v": new, "s": "REMOVE_STANDALONE_VARIANT" if standalone else "DEFAULT"})["productVariantsBulkCreate"], p["handle"])["productVariants"]
                 made_by = {key(v): v["id"] for v in made}
                 for v in missing:
                     if key(v) in made_by:
                         mapping[v["id"]] = made_by[key(v)]
             notes.append(f"{len(missing)} variants added ({', '.join(v['title'] for v in missing)}) at this product's LCM Pak price {price}")
 
-        # 3. Only in LCM Pak: listed, not deleted
-        extra = [v for v in pak_variants if v["id"] not in used]
-        if extra:
+        # 3. Only in LCM Pak: deleted when replacing (after the new ones exist), otherwise listed
+        if extra and missing and self.replace_variants:
+            old = [v for v in extra if not (standalone and v["title"] == "Default Title")]
+            if self.apply and old:
+                check(self.pak.gql("mutation($p: ID!, $ids: [ID!]!) { productVariantsBulkDelete(productId: $p, variantsIds: $ids) { product { id } userErrors { field message } } }",
+                                   {"p": mine["id"], "ids": [v["id"] for v in old]})["productVariantsBulkDelete"], p["handle"])
+            notes.append(f"old LCM Pak variants {self.did('deleted', 'would be deleted')}: {', '.join(v['title'] for v in extra)}")
+        elif extra:
             self.note("Variant", p["handle"], "Only in LCM Pak", ", ".join(v["title"] for v in extra) + " (not deleted)")
 
         # 4. SKU, barcode, weight, tracking, selling when out of stock
@@ -528,9 +557,12 @@ class ContentSync:
                 option["name"] = o["name"]
                 done.append(f"{target['name']} -> {o['name']}")
             values = {norm(v["name"]): v for v in target["optionValues"]}
+            loose_values = {}
+            for v in target["optionValues"]:
+                loose_values.setdefault(vnorm(v["name"]), v)
             to_update = []
             for v in o["optionValues"]:
-                current = values.get(norm(v["name"]))
+                current = values.get(norm(v["name"])) or loose_values.get(vnorm(v["name"]))
                 if current and current["name"] != v["name"]:
                     to_update.append({"id": current["id"], "name": v["name"]})
                     done.append(f"{current['name']} -> {v['name']}")
