@@ -48,6 +48,9 @@ jobs:
           ARGS="--only ${PARTS:-all}"
           if [ "${{ github.event.inputs.mode }}" = "apply" ]; then ARGS="$ARGS --apply"; fi
           python sync_content.py $ARGS 2>&1 | tee output-run.log
+      - name: Show the full report
+        if: always()
+        run: cat output/content_report.csv || true
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4

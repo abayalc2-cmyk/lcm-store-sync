@@ -49,6 +49,9 @@ jobs:
           else
             python sync_stock.py
           fi
+      - name: Show the full report
+        if: always()
+        run: cat output/stock_report.csv || true
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
