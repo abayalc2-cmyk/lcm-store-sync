@@ -12,7 +12,7 @@ from tests.fakes import FakeShop  # noqa: E402
 
 
 def variant(sku, qty, item, tracked=True):
-    return {"sku": sku, "title": "Black / 52", "product": {"handle": "stone-abaya", "status": "ACTIVE"},
+    return {"sku": "", "title": sku, "product": {"handle": "stone-abaya", "status": "ACTIVE"},
             "inventoryItem": {"id": item, "tracked": tracked, "inventoryLevel": {"quantities": [{"name": "available", "quantity": qty}]}}}
 
 
@@ -24,7 +24,7 @@ def stores(main_qty, pak_qty):
 
 
 def qty(shop):
-    return {v["sku"]: v["inventoryItem"]["inventoryLevel"]["quantities"][0]["quantity"] for v in shop.data["variants"]}
+    return {v["title"]: v["inventoryItem"]["inventoryLevel"]["quantities"][0]["quantity"] for v in shop.data["variants"]}
 
 
 def run(main, pak, apply=True):
@@ -83,12 +83,17 @@ class StockTests(unittest.TestCase):
         rows = run(main, pak, apply=False)
         self.assertEqual(pak.calls, [])
         self.assertEqual(main.calls, [])
-        self.assertTrue(any(r[1] == "ONLY-MAIN" and r[2] == "Only in International" for r in rows))
+        self.assertTrue(any(r[1] == "stone-abaya|only main" and r[2] == "Only in International" for r in rows))
+
+    def test_matched_by_product_and_name_ignoring_capitals_and_hyphens(self):
+        main, pak = stores({"Mustard Gold / S": 4}, {"mustard-gold / s": 9})
+        run(main, pak)
+        self.assertEqual(qty(pak), {"mustard-gold / s": 4})
 
     def test_memory_saved_in_pak(self):
         main, pak = stores({"A": 5}, {"A": 5})
         run(main, pak)
-        self.assertEqual(json.loads(pak.data["metaobjects"]["stock-0"]), {"A": [5, 5, 5]})
+        self.assertEqual(json.loads(pak.data["metaobjects"]["stock-0"]), {"stone-abaya|a": [5, 5, 5]})
 
 
 if __name__ == "__main__":

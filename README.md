@@ -6,7 +6,7 @@ computer needs to stay on.
 | Workflow | When | What |
 |---|---|---|
 | **Sync content to LCM Pak** | When you click *Run workflow* | Copies the main store's changes into LCM Pak (below). The main store is only read. |
-| **Sync stock (both stores)** | Every 10 minutes (once switched on), or by hand | Two-way stock: a sale or stock change in either store reaches the other. |
+| **Sync stock (both stores)** | Every 10 minutes (once switched on), or by hand | Two-way stock: a sale or stock change in either store reaches the other. The only thing that goes from LCM Pak to the main store. |
 
 Every run first works in **test** mode if you choose it: it lists every change and changes nothing. Each run's page shows a
 summary, and the full list is in the **report** file at the bottom of the run's page.
@@ -29,7 +29,8 @@ summary, and the full list is in the **report** file at the bottom of the run's 
 
 ## How the stock sync works
 
-Variants are matched by **SKU** (it must be the same in both stores). Every run it works out how much the stock changed
+Variants are matched by **product and colour/size** (same product handle and variant name; capitals and hyphens do not
+count). The content sync keeps those names the same in both stores, so run it after adding or renaming variants. Every run it works out how much the stock changed
 in each store since the last run and applies both changes to both stores, so a sale in each store is counted once. The
 first time, the main store's stock is taken as correct and LCM Pak is set to it. Each write is "set it only if it is still
 X", so a sale that happens while it runs is never overwritten; it is counted in the next run. Its memory between runs is
@@ -66,8 +67,8 @@ The Client ID and secret are in the Dev Dashboard > the app > **Settings**. Neve
 
 1. **Actions** > **Sync content to LCM Pak** > *Run workflow* > mode **test**. Read the summary and the report.
 2. Run it again with mode **apply**.
-3. **Actions** > **Sync stock (both stores)** > *Run workflow* > mode **test**. Check that every SKU is matched (the report
-   lists SKUs that are only in one store or missing).
+3. **Actions** > **Sync stock (both stores)** > *Run workflow* > mode **test**. Check that the variants are matched (the
+   report lists variants that are only in one store).
 4. Run it with mode **apply** once.
 5. Switch on the automatic stock sync: **Settings** > **Secrets and variables** > **Actions** > **Variables** >
    *New repository variable* `STOCK_SYNC` = `on`. To pause it, set it to `off`.

@@ -127,9 +127,12 @@ class ContentTests(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         report = Report(os.path.join(tmp, "r.csv"), "t", log=lambda *a: None)
         ContentSync(main_store(), pak, report, apply=True, log=lambda *a: None, wait=lambda s: None, replace_variants=True).run(("products",))
-        made = pak.mutations("productVariantsBulkCreate")[0]
-        self.assertEqual((len(made["v"]), made["s"], {v["price"] for v in made["v"]}), (4, "REMOVE_STANDALONE_VARIANT", {"3000.00"}))
-        self.assertEqual(pak.mutations("productVariantsBulkDelete"), [])  # the standalone one is removed by Shopify itself
+        made = pak.mutations("productSet")[0]
+        self.assertEqual([o["name"] for o in made["p"]["productOptions"]], ["Color", "Size"])
+        self.assertEqual((len(made["p"]["variants"]), {v["price"] for v in made["p"]["variants"]}), (4, {"3000.00"}))
+        # colours then point at the right images on the new variants
+        links = {x["mediaId"] for call in pak.mutations("productVariantsBulkUpdate") for x in call["v"] if "mediaId" in x}
+        self.assertEqual(links, {"P1", "P2"})
 
     def test_extra_pak_variant_listed_not_deleted(self):
         pak = pak_store(media=("P1", "P2", "P3"))
@@ -228,6 +231,7 @@ class ReplaceTests(unittest.TestCase):
         pak = pak_store(media=("P1", "P2", "P3"), variants=[{"id": f"px{i}", "sku": "", "options": {"Color": f"Variant-{i}", "Size": "52"}, "price": "4000.00"} for i in (1, 2)])
         report = Report(os.path.join(tempfile.mkdtemp(), "r.csv"), "t", log=lambda *a: None)
         ContentSync(main_store(), pak, report, apply=True, log=lambda *a: None, wait=lambda s: None, replace_variants=True).run(("products",))
-        names = [n for n, _ in pak.calls if n in ("productVariantsBulkCreate", "productVariantsBulkDelete")]
-        self.assertEqual(names, ["productVariantsBulkCreate", "productVariantsBulkDelete"])
-        self.assertEqual(pak.mutations("productVariantsBulkDelete")[0]["ids"], ["px1", "px2"])
+        made = pak.mutations("productSet")[0]["p"]
+        self.assertEqual(len(made["variants"]), 4)
+        self.assertFalse(any("id" in v for v in made["variants"]))  # Variant-1 / Variant-2 are not kept
+        self.assertEqual({v["price"] for v in made["variants"]}, {"4000.00"})

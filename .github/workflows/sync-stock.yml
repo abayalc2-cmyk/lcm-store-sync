@@ -1,6 +1,6 @@
 name: Sync stock (both stores)
 
-# Two-way stock between the International store and LCM Pak, matched by SKU.
+# Two-way stock between the International store and LCM Pak, matched by product and colour/size.
 # - Every 10 minutes it runs on its own, but only once the repository variable STOCK_SYNC is "on"
 #   (Settings > Secrets and variables > Actions > Variables). Set it to "off" to pause.
 # - Run it by hand any time: Actions > Sync stock (both stores) > Run workflow (test first).

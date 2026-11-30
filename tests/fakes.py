@@ -67,6 +67,14 @@ class FakeShop:
     def mutate(self, name, v):
         self.calls.append((name, v))
         ok = {"userErrors": []}
+        if name == "productSet" and v.get("id"):
+            prod = next(x for x in self.data["products"] if x["id"] == v["id"])
+            prod["options"] = [{"id": f"o{i}", "name": o["name"], "position": o["position"], "optionValues": [{"id": f"v{i}{j}", "name": x["name"]} for j, x in enumerate(o["values"])]} for i, o in enumerate(v["p"]["productOptions"])]
+            prod["variants"]["nodes"] = [{"id": x.get("id") or f"set{i}", "title": " / ".join(o["name"] for o in x["optionValues"]), "sku": x["inventoryItem"].get("sku"), "barcode": None,
+                                          "inventoryPolicy": x["inventoryPolicy"], "price": x["price"], "selectedOptions": [{"name": o["optionName"], "value": o["name"]} for o in x["optionValues"]],
+                                          "inventoryItem": {"tracked": x["inventoryItem"]["tracked"], "measurement": {"weight": (x["inventoryItem"].get("measurement") or {}).get("weight")}}, "media": {"nodes": []}}
+                                         for i, x in enumerate(v["p"]["variants"])]
+            return {**ok, "product": {"id": v["id"]}}
         if name == "productSet":
             new = {"id": "gid://shopify/Product/new", "handle": v["p"]["handle"], "title": v["p"]["title"], "descriptionHtml": v["p"]["descriptionHtml"],
                    "vendor": v["p"]["vendor"], "productType": v["p"]["productType"], "tags": v["p"]["tags"], "status": "DRAFT",

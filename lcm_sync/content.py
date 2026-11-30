@@ -479,6 +479,9 @@ class ContentSync:
         missing = [v for v in p["variants"]["nodes"] if v["id"] not in mapping]
         extra = [v for v in pak_variants if v["id"] not in used]
         standalone = len(pak_variants) == 1 and pak_variants[0]["title"] == "Default Title"
+        if missing and extra and self.replace_variants:
+            return self.replace_all_variants(p, mine, mapping, pak_variants, key), notes + [
+                f"variants replaced to match the main store ({len(p['variants']['nodes'])} variants; LCM Pak's old ones: {', '.join(v['title'] for v in extra)})"]
         if missing and extra and not self.replace_variants:
             self.note("Variants differ", p["handle"], "Problem",
                       f"main store: {', '.join(v['title'] for v in p['variants']['nodes'])} | LCM Pak: {', '.join(v['title'] for v in pak_variants)}. "
@@ -546,6 +549,34 @@ class ContentSync:
                                    {"p": mine["id"], "v": updates})["productVariantsBulkUpdate"], p["handle"])
             notes.append(f"{len(updates)} variants (SKU / weight / barcode / stock tracking)")
         return mapping, notes
+
+    def replace_all_variants(self, p, mine, mapping, pak_variants, key):
+        """Give the product exactly the main store's options and variants (productSet). Variants that already match keep
+        their LCM Pak price; new ones get the product's LCM Pak price; LCM Pak's other variants are removed."""
+        price = next((v["price"] for v in pak_variants if v.get("price") is not None), "0.00")
+        pak_by_id = {v["id"]: v for v in pak_variants}
+        variants = []
+        for v in p["variants"]["nodes"]:
+            item = {"tracked": bool((v.get("inventoryItem") or {}).get("tracked"))}
+            if v.get("sku"):
+                item["sku"] = v["sku"]
+            weight = ((v.get("inventoryItem") or {}).get("measurement") or {}).get("weight")
+            if weight and weight.get("value") is not None:
+                item["measurement"] = {"weight": {"unit": weight["unit"], "value": weight["value"]}}
+            kept = pak_by_id.get(mapping.get(v["id"]))
+            variants.append({**({"id": kept["id"]} if kept else {}),
+                             "optionValues": [{"optionName": o["name"], "name": o["value"]} for o in v["selectedOptions"]],
+                             "price": (kept or {}).get("price") or price, "inventoryPolicy": v.get("inventoryPolicy") or "DENY", "inventoryItem": item})
+        options = [{"name": o["name"], "position": o["position"], "values": [{"name": x["name"]} for x in o["optionValues"]]}
+                   for o in sorted(p["options"], key=lambda o: o["position"])]
+        if not self.apply:
+            return mapping
+        check(self.pak.gql("mutation($id: ID!, $p: ProductSetInput!) { productSet(synchronous: true, identifier: {id: $id}, input: $p) { product { id } userErrors { field message } } }",
+                           {"id": mine["id"], "p": {"productOptions": options, "variants": variants}})["productSet"], p["handle"])
+        fresh = self.pak.gql("query($id: ID!) { node(id: $id) { ... on Product { " + PRODUCT_FIELDS + " } } }", {"id": mine["id"]})["node"]
+        mine["variants"], mine["options"] = fresh["variants"], fresh["options"]
+        by_key = {key(v): v["id"] for v in fresh["variants"]["nodes"]}
+        return {v["id"]: by_key[key(v)] for v in p["variants"]["nodes"] if key(v) in by_key}
 
     def rename_options(self, p, mine):
         done = []

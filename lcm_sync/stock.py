@@ -1,6 +1,8 @@
 """Two-way stock: a sale (or a stock change) in either store reaches the other store.
 
-Variants are matched by SKU. For every SKU the program remembers, between runs, the shared stock it last set and the
+Variants are matched by product and colour/size (the product's handle and the variant's name, ignoring capitals and
+hyphens): most variants have no SKU, and the content sync keeps the names the same in both stores. For every variant
+the program remembers, between runs, the shared stock it last set and the
 number it last saw in each store. Each run:
 
     change in the main store  = main store now - main store last time
@@ -19,6 +21,8 @@ The memory is kept in LCM Pak itself (Content > Metaobjects > "LCM sync state");
 import json
 import os
 import time
+
+from .content import norm
 
 from .shopify import check, paged
 
@@ -55,14 +59,11 @@ class StockSync:
                          f"Say which one holds the stock: add a GitHub variable {'MAIN' if shop is self.main else 'PAK'}_LOCATION with its name.")
 
     def levels(self, shop, location):
-        """{sku: (inventory item id, available, product handle)} for tracked variants; problems are reported."""
+        """{product handle|variant name: (inventory item id, available, readable name)} for tracked variants."""
         found, dupes = {}, set()
         for v in paged(shop, VARIANTS_QUERY, "productVariants", {"loc": location["id"]}, size=100):
-            sku = (v.get("sku") or "").strip()
             name = f"{v['product']['handle']} / {v['title']}"
-            if not sku:
-                self.note("Stock", name, "Problem", f"no SKU in the {shop.label} store: stock cannot be matched")
-                continue
+            sku = f"{v['product']['handle']}|{norm(v['title'])}"
             item = v["inventoryItem"]
             if not item.get("tracked"):
                 continue
@@ -75,7 +76,7 @@ class StockSync:
                 dupes.add(sku)
             found[sku] = (item["id"], available, name)
         for sku in dupes:
-            self.note("Stock", sku, "Problem", f"the same SKU is on more than one variant in the {shop.label} store: not synced")
+            self.note("Stock", sku, "Problem", f"two variants with the same name in the {shop.label} store: not synced")
             found.pop(sku, None)
         return found
 
