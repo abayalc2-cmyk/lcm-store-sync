@@ -22,7 +22,8 @@ import requests
 from .shopify import check, paged
 
 METAFIELD_OWNERS = ("PRODUCT", "PRODUCTVARIANT", "COLLECTION", "PAGE", "ARTICLE", "BLOG")
-SKIP_NAMESPACE = re.compile(r"^(shopify|app--|\$app|reviews$|lcm_sync$)")  # Shopify's own and app-owned fields
+SKIP_NAMESPACE = re.compile(r"^(shopify|app--|\$app|reviews$|lcm_sync$|mm-google-shopping$)")  # Shopify's own and app-owned fields
+SKIP_PAGES = {"data-sharing-opt-out"}  # made by Shopify for each store (privacy)
 REFS = {"file_reference": "file", "product_reference": "product", "collection_reference": "collection",
         "page_reference": "page", "metaobject_reference": "metaobject"}
 PARTS = ("files", "definitions", "products", "collections", "pages", "blogs", "menus", "redirects")
@@ -43,7 +44,8 @@ def file_name(url):
 
 
 def norm(text):
-    return re.sub(r"\s+", " ", str(text or "")).strip().casefold()
+    """For matching names: capitals, spaces, hyphens and underscores do not count ("mustard-gold" = "Mustard Gold")."""
+    return re.sub(r"[\s\-_]+", " ", str(text or "")).strip().casefold()
 
 
 def parsed(value):
@@ -134,6 +136,10 @@ class ContentSync:
             return None
         return {v: k for k, v in self.handles(self.pak, kind).items()}.get(handle)
 
+    def would_copy(self, main_file_id):
+        """Test mode: the file is not in LCM Pak yet but the files step would copy it."""
+        return not self.apply and main_file_id in self.files(self.main) and self.files(self.main)[main_file_id] not in self.by_name(self.pak)
+
     def remap_value(self, kind, value):
         """A field value pointing at main-store items, pointing at the same items in LCM Pak (None if one is missing)."""
         base = kind.replace("list.", "")
@@ -141,9 +147,12 @@ class ContentSync:
             return value
         if kind.startswith("list."):
             ids = json.loads(value)
-            mapped = [self.same(REFS[base], v) for v in ids]
+            mapped = [self.same(REFS[base], v) or (f"(to copy) {v}" if REFS[base] == "file" and self.would_copy(v) else None) for v in ids]
             return json.dumps(mapped) if mapped and all(mapped) else None
-        return self.same(REFS[base], value)
+        found = self.same(REFS[base], value)
+        if not found and REFS[base] == "file" and self.would_copy(value):
+            return f"(to copy) {value}"
+        return found
 
     def wanted_fields(self, fields):
         """[(namespace, key, type, value for LCM Pak)] and the names of fields whose items are not in LCM Pak."""
@@ -721,6 +730,8 @@ class ContentSync:
         main_handles = set()
         for p in paged(self.main, query, "pages", size=100):
             main_handles.add(p["handle"])
+            if p["handle"] in SKIP_PAGES:
+                continue
             mine = pak.get(p["handle"])
             data = {"title": p["title"], "body": p["body"], "isPublished": p["isPublished"], "templateSuffix": p["templateSuffix"] or ""}
             try:
@@ -737,7 +748,7 @@ class ContentSync:
             except RuntimeError as error:
                 self.note("Page", p["handle"], "Failed", str(error)[:500])
         for handle in pak:
-            if handle not in main_handles:
+            if handle not in main_handles and handle not in SKIP_PAGES:
                 self.note("Page", handle, "Only in LCM Pak", "not changed")
 
     # ---------------- blogs and articles ----------------

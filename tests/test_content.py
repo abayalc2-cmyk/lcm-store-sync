@@ -173,3 +173,24 @@ class EverythingTests(unittest.TestCase):
             self.assertIn(expected, made)
         self.assertEqual(pak.mutations("collectionUpdate")[0]["c"]["title"], "Abayas")
         self.assertEqual(pak.mutations("pageUpdate")[0]["p"], {"body": "<p>New</p>"})
+
+
+class HyphenTests(unittest.TestCase):
+    def test_hyphenated_pak_colours_match_and_are_renamed_not_duplicated(self):
+        pak = pak_store(media=("P1", "P2", "P3"), variants=[
+            {"id": f"pv{i}", "sku": f"PK-{i}", "options": {"Color": c, "Size": s}, "price": "5000.00"}
+            for i, (c, s) in enumerate([("black", "52"), ("black", "54"), ("olive", "52"), ("olive", "54")])])
+        main = main_store()
+        for v in main.data["products"][0]["variants"]["nodes"]:  # main: "Mustard Gold"; Pak: "mustard-gold"
+            v["selectedOptions"][0]["value"] = v["selectedOptions"][0]["value"].replace("Olive", "Mustard Gold")
+        main.data["products"][0]["options"][0]["optionValues"][1]["name"] = "Mustard Gold"
+        for v in pak.data["products"][0]["variants"]["nodes"]:
+            v["selectedOptions"][0]["value"] = v["selectedOptions"][0]["value"].replace("olive", "mustard-gold")
+        pak.data["products"][0]["options"][0]["optionValues"][1]["name"] = "mustard-gold"
+        rows = run(main, pak, apply=True)
+        self.assertEqual(pak.mutations("productVariantsBulkCreate"), [])
+        renamed = {u["name"] for call in pak.mutations("productOptionUpdate") for u in call["u"] or []}
+        self.assertEqual(renamed, {"Black", "Mustard Gold"})
+        self.assertFalse([r for r in rows if r[0] == "Variant"])
+        skus = {x["id"]: x["inventoryItem"]["sku"] for call in pak.mutations("productVariantsBulkUpdate") for x in call["v"] if "inventoryItem" in x}
+        self.assertEqual(skus, {"pv0": "LC-1-0", "pv1": "LC-1-1", "pv2": "LC-1-2", "pv3": "LC-1-3"})
