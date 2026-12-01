@@ -43,6 +43,14 @@ def file_name(url):
     return unquote(urlparse(url or "").path.rsplit("/", 1)[-1])
 
 
+SHOPIFY_COPY_SUFFIX = re.compile(r"_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\.[A-Za-z0-9]+$)")
+
+
+def base_name(name):
+    """A file name without the "_<code>" Shopify adds when it saves a file under a taken name."""
+    return SHOPIFY_COPY_SUFFIX.sub("", name or "")
+
+
 def norm(text):
     """For matching names: capitals, spaces, hyphens and underscores do not count ("mustard-gold" = "Mustard Gold")."""
     return re.sub(r"[\s\-_]+", " ", str(text or "")).strip().casefold()
@@ -127,7 +135,11 @@ class ContentSync:
     def by_name(self, shop):
         key = (shop.label, "file-by-name", id(self.files(shop)))
         if key not in self._maps:
-            self._maps[key] = {name: fid for fid, name in self.files(shop).items()}
+            names = {}
+            for fid, name in self.files(shop).items():  # a file Shopify renamed counts under its original name too
+                names.setdefault(base_name(name), fid)
+            names.update({name: fid for fid, name in self.files(shop).items()})
+            self._maps[key] = names
         return self._maps[key]
 
     def same(self, kind, main_id):
@@ -201,7 +213,7 @@ class ContentSync:
     # ---------------- files ----------------
     def sync_files(self):
         main = self.files(self.main)
-        have = set(self.files(self.pak).values())
+        have = self.by_name(self.pak)
         todo = [(fid, name) for fid, name in main.items() if name not in have]
         self.log(f"Files: {len(main)} in the main store, {len(todo)} not in LCM Pak yet")
         batch = []
@@ -237,18 +249,30 @@ class ContentSync:
             return
         data = self.pak.gql(create, {"f": [item for item, _ in batch]})["fileCreate"]
         if not data["userErrors"]:
-            for (_, name), made in zip(batch, data["files"]):
-                self.note("File", name, "Copied")
-                created.append(made["id"])
+            created = [(made["id"], name) for (_, name), made in zip(batch, data["files"])]
         else:  # one bad file fails the group: one by one
             for item, name in batch:
                 one = self.pak.gql(create, {"f": [item]})["fileCreate"]
                 if one["userErrors"] and any("extension" in e["message"].lower() for e in one["userErrors"]):
                     one = self.pak.gql(create, {"f": [{k: v for k, v in item.items() if k != "filename"}]})["fileCreate"]
-                errors = one["userErrors"]
-                self.note("File", name, "Failed" if errors else "Copied", "; ".join(e["message"] for e in errors))
-                created += [f["id"] for f in one.get("files") or []]
-        self.wait_ready(created)
+                if one["userErrors"]:
+                    self.note("File", name, "Failed", "; ".join(e["message"] for e in one["userErrors"]))
+                created += [(f["id"], name) for f in one.get("files") or []]
+        self.wait_ready([fid for fid, _ in created])
+        # What Shopify made of each file: ready (under which name) or failed (why)
+        for i in range(0, len(created), 100):
+            part = created[i:i + 100]
+            nodes = self.pak.gql("""query($ids: [ID!]!) { nodes(ids: $ids) { id
+              ... on MediaImage { fileStatus fileErrors { message } image { url } }
+              ... on GenericFile { fileStatus fileErrors { message } url } } }""", {"ids": [fid for fid, _ in part]})["nodes"]
+            found = {n["id"]: n for n in nodes if n}
+            for fid, name in part:
+                n = found.get(fid) or {}
+                if n.get("fileStatus") == "FAILED":
+                    self.note("File", name, "Failed", "Shopify could not process it: " + "; ".join(e["message"] for e in n.get("fileErrors") or []))
+                    continue
+                saved = file_name((n.get("image") or {}).get("url") or n.get("url"))
+                self.note("File", name, "Copied", f"saved as {saved}" if saved and saved != name else "")
 
     def wait_ready(self, file_ids):
         """Shopify fetches a copied file in the background: wait until it is ready (or failed)."""

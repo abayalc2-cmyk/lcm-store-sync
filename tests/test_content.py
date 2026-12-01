@@ -235,3 +235,12 @@ class ReplaceTests(unittest.TestCase):
         self.assertEqual(len(made["variants"]), 4)
         self.assertFalse(any("id" in v for v in made["variants"]))  # Variant-1 / Variant-2 are not kept
         self.assertEqual({v["price"] for v in made["variants"]}, {"4000.00"})
+
+
+class FileNameTests(unittest.TestCase):
+    def test_a_file_shopify_saved_under_a_new_name_is_not_copied_again(self):
+        pak = pak_store(media=("P1", "P2", "P3"), files=[image("P1", "black-front_0a1b2c3d-1111-2222-3333-444455556666.jpg"),
+                                                         image("P2", "olive-front.jpg"), image("P3", "detail.jpg")])
+        rows = run(main_store(), pak, apply=False, parts=("files", "products"))
+        self.assertFalse([r for r in rows if r[0] == "File"])
+        self.assertFalse([r for r in rows if "images replaced" in r[3] or "copied first" in r[3]])
