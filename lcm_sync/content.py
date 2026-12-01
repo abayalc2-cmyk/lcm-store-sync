@@ -46,6 +46,9 @@ def file_name(url):
 SHOPIFY_COPY_SUFFIX = re.compile(r"_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\.[A-Za-z0-9]+$)")
 
 
+IMAGE_EXTS = ("jpg", "jpeg", "png", "webp", "gif", "JPG", "JPEG", "PNG", "WEBP")
+
+
 def base_name(name):
     """A file name without the "_<code>" Shopify adds when it saves a file under a taken name."""
     return SHOPIFY_COPY_SUFFIX.sub("", name or "")
@@ -138,6 +141,10 @@ class ContentSync:
             names = {}
             for fid, name in self.files(shop).items():  # a file Shopify renamed counts under its original name too
                 names.setdefault(base_name(name), fid)
+                stem, dot, ext = base_name(name).rpartition(".")
+                if dot and ext.lower() in IMAGE_EXTS:  # Shopify may save a PNG as JPG: same picture, other ending
+                    for other in IMAGE_EXTS:
+                        names.setdefault(f"{stem}.{other}", fid)
             names.update({name: fid for fid, name in self.files(shop).items()})
             self._maps[key] = names
         return self._maps[key]
