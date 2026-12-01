@@ -5,7 +5,7 @@ computer needs to stay on.
 
 | Workflow | When | What |
 |---|---|---|
-| **Sync content to LCM Pak** | When you click *Run workflow* | Copies the main store's changes into LCM Pak (below). The main store is only read. |
+| **Sync content to LCM Pak** | Every night at 00:00 Pakistan time, and whenever you click *Run workflow* | Copies the main store's changes into LCM Pak (below). The main store is only read. |
 | **Sync stock (both stores)** | Every 10 minutes (once switched on), or by hand | Two-way stock: a sale or stock change in either store reaches the other. The only thing that goes from LCM Pak to the main store. |
 
 Every run first works in **test** mode if you choose it: it lists every change and changes nothing. Each run's page shows a
@@ -75,6 +75,13 @@ The Client ID and secret are in the Dev Dashboard > the app > **Settings**. Neve
 
 If a store has more than one active location, add a variable `MAIN_LOCATION` or `PAK_LOCATION` with the name of the
 location that holds the stock (the run tells you if this is needed).
+
+## Nightly content sync
+
+Every night at 00:00 Pakistan time the content sync runs on its own and makes the changes. To pause it, add the
+repository variable `CONTENT_SYNC` = `off`. Products whose variants differ between the stores are only reported at night;
+add the variable `CONTENT_REPLACE_VARIANTS` = `yes` to let the nightly run replace them as well (LCM Pak's old variants of
+those products are deleted). You can still run it by hand any time.
 
 ## Good to know
 

@@ -1,8 +1,13 @@
 name: Sync content to LCM Pak
 
-# Started by hand only: Actions > Sync content to LCM Pak > Run workflow.
-# Run "test" first: it lists every change and changes nothing. Then run "apply".
+# Runs on its own every night at 00:00 Pakistan time (19:00 UTC), making the changes (apply).
+#   Pause it: repository variable CONTENT_SYNC = off (Settings > Secrets and variables > Actions > Variables).
+#   The nightly run only reports products whose variants differ; set the variable CONTENT_REPLACE_VARIANTS = yes to
+#   let it replace them too.
+# Run it by hand any time: Actions > Sync content to LCM Pak > Run workflow ("test" lists the changes, changes nothing).
 on:
+  schedule:
+    - cron: "0 19 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -29,6 +34,7 @@ concurrency:
 
 jobs:
   content:
+    if: github.event_name == 'workflow_dispatch' || vars.CONTENT_SYNC != 'off'
     runs-on: ubuntu-latest
     timeout-minutes: 340
     env:
@@ -51,8 +57,13 @@ jobs:
           PARTS: ${{ github.event.inputs.parts }}
         run: |
           ARGS="--only ${PARTS:-all}"
-          if [ "${{ github.event.inputs.mode }}" = "apply" ]; then ARGS="$ARGS --apply"; fi
-          if [ "${{ github.event.inputs.replace_variants }}" = "yes" ]; then ARGS="$ARGS --replace-variants"; fi
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            ARGS="$ARGS --apply"
+            if [ "${{ vars.CONTENT_REPLACE_VARIANTS }}" = "yes" ]; then ARGS="$ARGS --replace-variants"; fi
+          else
+            if [ "${{ github.event.inputs.mode }}" = "apply" ]; then ARGS="$ARGS --apply"; fi
+            if [ "${{ github.event.inputs.replace_variants }}" = "yes" ]; then ARGS="$ARGS --replace-variants"; fi
+          fi
           python sync_content.py $ARGS 2>&1 | tee output-run.log
       - name: Show the full report
         if: always()
